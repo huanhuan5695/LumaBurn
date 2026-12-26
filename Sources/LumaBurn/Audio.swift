@@ -49,6 +49,7 @@ struct Song: Identifiable, Equatable {
     var meter = Measurement()
     var mix: URL?
     var mixDigest: Data?
+    var fades = Fades()
     var gain = 0.0
     var info = TrackInfo()
     var exportedAndReplaced = false

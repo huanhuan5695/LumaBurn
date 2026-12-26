@@ -124,14 +124,14 @@ struct CapacityDisplay: View {
         VStack(spacing: 8) {
             HStack {
                 Indicator(color: studio.simulated ? accent : guide == nil ? warning : .green)
-                Text(studio.simulated ? "模拟盘片" : "实际盘片")
+                Text(studio.simulated ? ui("模拟盘片","Virtual CD","仮想 CD") : ui("实际盘片","Physical CD","実ディスク"))
                 Spacer()
                 Text("CD-DA  •  44.1 kHz / 16 BIT").font(.system(size: 11,weight:.medium, design:.monospaced)).lineLimit(1).minimumScaleFactor(0.9)
             }.font(.system(size: 12,weight: .medium)).foregroundStyle(accent)
             HStack {
                 VStack(alignment:.leading,spacing: 7) {
                     SegmentTime(text: digits).frame(maxWidth: 180).frame(height: 55)
-                    Text("总时长（含曲间停顿）").font(.system(size:12)).foregroundStyle(Color(rgb:0xa1c5d4))
+                    Text(ui("总时长（含曲间停顿）","Time with gaps","曲間を含む時間")).font(.system(size:12)).foregroundStyle(Color(rgb:0xa1c5d4))
                 }
                 Spacer(minLength: 2)
                 ZStack {
@@ -145,7 +145,7 @@ struct CapacityDisplay: View {
                     VStack(spacing: 4) {
                         SafetyStrip(guide: guide)
                         HStack(spacing: 5) {
-                            Text("安全线 " + guide.limitText).foregroundStyle(warning)
+                            Text(ui("安全线 ","Reserve ","目安 ") + guide.limitText).foregroundStyle(warning)
                             Image(systemName: "chevron.down").font(.caption2).foregroundStyle(warning)
                             Spacer(minLength: 2)
                             Text(guide.distanceText).foregroundStyle(signal)
@@ -158,19 +158,19 @@ struct CapacityDisplay: View {
                     }
                 let left = guide.capacity - guide.used
                 HStack {
-                    Text((left >= 0 ? "剩余  " : "超出  ") + CapacityGuide.clock(abs(left)))
+                    Text((left >= 0 ? ui("剩余  ","Free  ","残り  ") : ui("超出  ","Over  ","超過  ")) + CapacityGuide.clock(abs(left)))
                         .foregroundStyle(left >= 0 ? ink : signal)
                     Spacer()
-                    Text("共  " + CapacityGuide.clock(guide.capacity))
+                    Text(ui("共  ","Total  ","合計  ") + CapacityGuide.clock(guide.capacity))
                 }
                 HStack {
-                    Text("占用  " + storage(plan.audioBytes))
+                    Text(ui("占用  ","Used  ","使用  ") + storage(plan.audioBytes))
                     Spacer()
-                    Text("共  " + storage(plan.capacityBytes))
+                    Text(ui("共  ","Total  ","合計  ") + storage(plan.capacityBytes))
                 }
             } else {
                 LevelStrip(fraction: 0)
-                Text("等待可用的空白 CD-R").frame(maxWidth:.infinity,alignment:.leading).frame(height: 60)
+                Text(ui("等待可用的空白 CD-R","Insert a blank CD-R","空の CD-R を挿入してください")).frame(maxWidth:.infinity,alignment:.leading).frame(height: 60)
             }
         }.font(.system(size: 13,weight: .medium)).monospacedDigit().foregroundStyle(Color(rgb:0xbddce9))
             .lineLimit(1).minimumScaleFactor(0.85)
@@ -186,16 +186,16 @@ struct CapacityDisplay: View {
             LabeledContent("音轨（含扇区补齐）", value: CapacityGuide.clock(guide.songBlocks))
             LabeledContent("曲间停顿合计", value: CapacityGuide.clock(guide.pauseBlocks))
             Divider()
-            Picker("预留时间", selection: $studio.reserveMinutes) {
+            Picker(ui("预留时间","Margin","余裕"), selection: $studio.reserveMinutes) {
                 ForEach(CapacityGuide.options, id: \.self) { Text("\($0) 分").tag($0) }
             }.pickerStyle(.segmented)
             HStack {
-                Text("安全线 " + guide.limitText)
+                Text(ui("安全线 ","Reserve ","目安 ") + guide.limitText)
                 Spacer()
                 Text(guide.distanceText)
             }.foregroundStyle(guide.state == .within ? accent : warning)
             if let i = guide.firstBeyondLine {
-                Text("第 \(i+1) 轨 · " + studio.songs[i].displayName)
+                Text("第 \(i+1) 轨 · " + studio.plan.songs[i].displayName)
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(ink)
             }
             Text(guide.advice).fixedSize(horizontal:false, vertical:true)

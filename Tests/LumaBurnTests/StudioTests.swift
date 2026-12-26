@@ -1,3 +1,4 @@
+import PDFKit
 import Testing
 import Foundation
 import AVFoundation
@@ -934,4 +935,180 @@ private func lockedDisc(valid: Bool = true, present: Bool = true, changing: Bool
     model.selectedDrive = "missing"
     model.testRecorder()
     #expect(model.panel == .review && model.record == nil && !model.running)
+}
+
+private func sandboxFolder() throws -> URL {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    return root
+}
+
+@Test func filesToISOAndReimport() throws {
+    let dir = try sandboxFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let source = dir.appendingPathComponent("hello.txt")
+    try Data("data test".utf8).write(to: source)
+    let iso = try MediaBuilder.prepare(kind: .data, inputs: [source], folder: dir.appendingPathComponent("build"), title: "TEST")
+    try iso.check()
+    let copy = try MediaBuilder.prepare(kind: .image, inputs: [iso.file], folder: dir.appendingPathComponent("copy"), title: "")
+    #expect(iso.digest == copy.digest)
+    try Data([0]).write(to: copy.file)
+    #expect(throws: Error.self) { try copy.check() }
+    #expect(throws: Error.self) { try PreparedImage(source, kind: .image) }
+    #expect(throws: Error.self) { try MediaBuilder.prepare(kind: .data, inputs: [source,source], folder: dir.appendingPathComponent("dup"), title: "") }
+}
+
+@Test func extractAndEncode() throws {
+    let dir = try sandboxFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sample = try fixture(dir, hz: 44100, channels: 2)
+    let tracks = try MediaBuilder.rip([sample], into: dir, update: { _ in })
+    #expect(tracks.count == 1)
+    #expect(throws: Error.self) { try MediaBuilder.rip([sample], into: dir, update: { _ in }) }
+    guard MediaBuilder.tool("ffmpeg") != nil else { return }
+    let image = try MediaBuilder.prepare(kind: .mp3, inputs: tracks, folder: dir.appendingPathComponent("mp3"), title: "CAR")
+    try image.check()
+}
+
+@Test func videoDVDLayout() throws {
+    guard ["ffmpeg","dvdauthor","mkisofs"].allSatisfy({ MediaBuilder.tool($0) != nil }) else { return }
+    let dir = try sandboxFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let movie = dir.appendingPathComponent("demo.mpg")
+    let raw = dir.appendingPathComponent("sample.raw")
+    try Data(repeating: 100, count: 320 * 240 * 3 / 2 * 75).write(to: raw)
+    let wav = try fixture(dir, hz: 44100, channels: 2)
+    try MediaBuilder.run("ffmpeg",["-v","error","-f","rawvideo","-s","320x240","-pix_fmt","yuv420p","-i",raw.path,"-i",wav.path,"-t","3","-target","pal-dvd",movie.path],in: dir)
+    let image = try MediaBuilder.prepare(kind: .video, inputs: [movie], folder: dir.appendingPathComponent("dvd"), title: "MOVIE")
+    try image.check()
+}
+
+@Test func discSetPackingAndResetGaps() throws {
+    let songs = [3090,1860,690].map { dummy($0*44100) }
+    let plan = Plan(songs:songs,gap:2,capacity:4798*75)
+    for style in SplitStyle.allCases {
+        let list = try plan.volumes(style:style,reserve:2)
+        #expect(list == [0..<1,1..<3])
+        for r in list {
+            let p = Plan(songs:Array(songs[r]),gap:2,capacity:plan.capacity-9000)
+            #expect(p.issue == nil)
+        }
+    }
+    let full = Plan(songs:(0..<101).map { _ in dummy(4*44100) },gap:0,capacity:360000)
+    #expect(try full.volumes(style:.order,reserve:0).map(\.count) == [99,2])
+    #expect(try full.volumes(style:.balanced,reserve:0).map(\.count) == [51,50])
+    #expect(throws: Error.self) { try Plan(songs:songs,gap:0,capacity:10000).volumes(style:.artist,reserve:1) }
+}
+
+@Test @MainActor func splitKeepsPlaylistAndBuildsCorrectDisc() throws {
+    let studio = Studio()
+    defer { studio.cleanup() }
+    studio.songs = [3090,1860,690].map { dummy($0*44100) }
+    studio.discs = try studio.plan.volumes(style:.balanced,reserve:2)
+    #expect(studio.hasNext)
+    #expect(studio.snapshot.tracks.count == 3)
+    #expect(studio.activeList.tracks.count == 1)
+    studio.discIndex = 1
+    #expect(studio.activeList.tracks.count == 2)
+    #expect(studio.plan.blocks == 2552*75)
+    #expect(studio.historyReference?.starts == [0,1862*75])
+    studio.gap = 0
+    #expect(studio.discs.isEmpty)
+    #expect(studio.plan.songs.count == 3)
+}
+
+@Test @MainActor func waveEditsRebuild() throws {
+    let dir = try sandboxFolder()
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let sample = try fixture(dir,hz:44100,channels:2)
+    var source = try Audio.convert(sample,into:dir)
+    #expect(source.meter.waveform.count == 50)
+    source.fades = Fades(start:1,end:2)
+    let result = try source.adjusted(0,in:dir)
+    #expect(result.mixDigest != nil && result.mixDigest != source.meter.digest)
+    let studio = Studio()
+    defer { studio.cleanup() }
+    studio.songs = [result]
+    let ref = try #require(studio.historyReference)
+    let recovered = try ref.prepare(in:dir,current:[])
+    #expect(recovered.songs.first?.mixDigest == result.mixDigest)
+    #expect(try Measurement.scan(source.master,frames:source.frames).digest == source.meter.digest)
+    var list = studio.snapshot
+    list.fades = [Fades(start:48,end:0)]
+    #expect(throws: Error.self) { try list.validate() }
+}
+
+@Test func mediaChecksBeforeWriteAndErase() throws {
+    func drive(_ type: String, blank: Bool = true, id: UInt64? = 1) -> OpticalTarget {
+        OpticalTarget(id:"unit",name:"Fixture",firmware:"1",type:type,mediaID:id,blank:blank,
+                      writable:true,erasable:true,busy:false,free:200,rates:[705])
+    }
+    let cd = drive(DRDeviceMediaTypeCDR)
+    #expect(cd.issue(kind:.video,blocks:1,rate:0) != nil)
+    #expect(cd.issue(kind:.data,blocks:200,rate:705) == nil)
+    #expect(cd.issue(kind:.data,blocks:201,rate:0) != nil)
+    #expect(cd.issue(kind:.image,blocks:2,rate:706) != nil)
+    #expect(drive(DRDeviceMediaTypeBDR).issue(kind:.data,blocks:100,rate:0) == nil)
+    #expect(drive(DRDeviceMediaTypeDVDR).issue(kind:.video,blocks:100,rate:0) == nil)
+    #expect(drive(DRDeviceMediaTypeCDR,blank:false).issue(kind:.erase,blocks:0,rate:0) != nil)
+    #expect(drive(DRDeviceMediaTypeCDRW,blank:false).issue(kind:.erase,blocks:0,rate:0) == nil)
+    #expect(drive(DRDeviceMediaTypeCDRW,blank:false,id:nil).issue(kind:.erase,blocks:0,rate:0) != nil)
+    #expect(drive(DRDeviceMediaTypeCDRW,blank:false).issue(kind:.data,blocks:10,rate:0) != nil)
+}
+
+@Test func trackSectorOffsetsAndVerification() throws {
+    let dir = try sandboxFolder()
+    defer { try? FileManager.default.removeItem(at:dir) }
+    let source = dir.appendingPathComponent("test.iso")
+    var data = Data(repeating:0,count:80*2048)
+    data.replaceSubrange(32769..<32774,with:"CD001".utf8)
+    try data.write(to:source)
+    let image = try PreparedImage(source,kind:.image)
+    let producer = try ImageProducer(image)
+    for cd in [true,false] {
+        let track = try producer.track(cd:cd)
+        #expect((track.properties()[DRTrackModeKey] as? NSNumber)?.intValue == (cd ? 4 : 5))
+        #expect(track.properties()[DRVerificationTypeKey] as? String == DRVerificationTypeProduceAgain)
+        #expect(track.length().sectors() == 80)
+        #expect(track.testProductionSpeed(forLength:65536) > 0)
+        var buf = [CChar](repeating:0,count:4096)
+        #expect(producer.produce(track,into:&buf,length:4096,address:16,blockSize:2048,flags:nil) == 4096)
+        #expect(buf[1] == 67)
+        #expect(producer.produce(track,into:&buf,length:4096,address:79,blockSize:2048,flags:nil) == 2048)
+        #expect(producer.produce(track,into:&buf,length:4096,address:80,blockSize:2048,flags:nil) == 0)
+        #expect(producer.responds(to:NSSelectorFromString("produceDataForTrack:intoBuffer:length:atAddress:blockSize:ioFlags:")))
+    }
+}
+
+@Test func restoreDiscRangesAndRejectCorruption() throws {
+    var list = Playlist(tracks:["/a","/b","/c"],gap:2,minutes:80,discEnds:[1,3],selectedDisc:1)
+    try list.validate()
+    #expect(list.ranges == [0..<1,1..<3])
+    for ends in [[3,2],[0,3],[1,2],[1,4],[-1,3],[Int.max,3]] {
+        list.discEnds = ends
+        #expect(throws:Error.self) { try list.validate() }
+    }
+}
+
+@Test @MainActor func eraseNeedsExplicitConfirmation() {
+    let model = Workbench()
+    model.kind = .erase
+    let target = OpticalTarget(id:"test",name:"test",firmware:"1",type:DRDeviceMediaTypeCDRW,
+                               mediaID:1,blank:false,writable:true,erasable:true,busy:false,free:0,rates:[])
+    model.targets = [target]
+    model.device = target.id
+    model.confirmed = target
+    model.begin(eraseConfirmation:"")
+    #expect(!model.busy)
+    model.mediaChanged(target.id)
+    #expect(model.confirmed == nil)
+}
+
+@Test @MainActor func coverAndPagination() throws {
+    let song = dummy(352800)
+    let pdf = try CoverPDF.make(album:Album(title:"Winter"),volumes:[Array(repeating:song,count:21),[song]],style:.ocean,photo:nil)
+    let doc = try #require(PDFDocument(data:pdf))
+    #expect(doc.pageCount == 3)
+    #expect(doc.page(at:0)?.string?.contains("Winter") == true)
+    #expect(doc.page(at:2)?.string?.contains("DISC 02") == true)
 }

@@ -34,11 +34,11 @@ struct HistoryView: View {
             HStack(spacing: 12) {
                 DiscArt().frame(width: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("历史与验盘").font(.title2.bold()).stamped()
-                    Text("选择一份记录或当前歌单，与光盘比对。验盘只读取，不写入。").foregroundStyle(muted)
+                    Text(ui("历史与验盘","History","履歴と検証")).font(.title2.bold()).stamped()
+                    Text(ui("选择一份记录或当前歌单，与光盘比对。验盘只读取，不写入。","Compare a record or playlist with a disc. Read only.","履歴または曲順と照合します。読み取り専用です。")).foregroundStyle(muted)
                 }
                 Spacer()
-                Button("完成") { studio.panel = nil; studio.refresh() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                Button(ui("完成","Done","完了")) { studio.panel = nil; studio.refresh() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
             }
             if let warningText = studio.historyWarning { Text(warningText).foregroundStyle(warning) }
             HStack(alignment: .top, spacing: 16) {
@@ -46,7 +46,7 @@ struct HistoryView: View {
                     row(nil)
                     Seam()
                     HStack {
-                        Text("任务记录").font(.headline)
+                        Text(ui("任务记录","Job history","履歴")).font(.headline)
                         Spacer()
                         Text("\(studio.history.count) 项").foregroundStyle(muted)
                     }.padding(12)
@@ -84,7 +84,7 @@ struct HistoryView: View {
                         HStack {
                             Button("移除记录") { deleting = true }.buttonStyle(.plain).foregroundStyle(muted)
                             Spacer()
-                            Button("导出报告") { studio.export(job) }.buttonStyle(ActionStyle())
+                            Button(ui("导出报告","Report","レポート")) { studio.export(job) }.buttonStyle(ActionStyle())
                             Button("恢复歌单") {
                                 if studio.songs.isEmpty && studio.savedDraft == nil { studio.restoreSelected() }
                                 else { replacing = true }
@@ -95,7 +95,7 @@ struct HistoryView: View {
                     HStack {
                         Picker("验盘光驱", selection: $studio.readerID) {
                             Text("选择光驱").tag("")
-                            if !studio.readerID.isEmpty && studio.reader == nil { Text("设备已断开").tag(studio.readerID) }
+                            if !studio.readerID.isEmpty && studio.reader == nil { Text(ui("设备已断开","Disconnected","未接続")).tag(studio.readerID) }
                             ForEach(studio.drives) { drive in Text(drive.name).tag(drive.id) }
                         }
                         Button { studio.readerWarning = nil; studio.refresh() } label: { Image(systemName: "arrow.clockwise") }.help("刷新光驱与盘片")
@@ -109,7 +109,7 @@ struct HistoryView: View {
                             .font(.callout).foregroundStyle(studio.validationIssue == nil && studio.readerWarning == nil ? accent : warning)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        Button("开始验盘") { studio.verifySelected() }.buttonStyle(ActionStyle(primary: true))
+                        Button(ui("开始验盘","Verify","検証開始")) { studio.verifySelected() }.buttonStyle(ActionStyle(primary: true))
                             .disabled(studio.validationIssue != nil).fixedSize()
                     }
                 }.frame(width: 392)
@@ -117,11 +117,11 @@ struct HistoryView: View {
             Text("记录仅保存在本机，包含文件路径。完整回读和抽样需要原音频或匹配的缓存。").font(.callout).foregroundStyle(muted)
         }
         .alert("移除这条记录？", isPresented: $deleting) {
-            Button("取消", role: .cancel) {}
+            Button(ui("取消","Cancel","キャンセル"), role: .cancel) {}
             Button("移除", role: .destructive) { studio.deleteSelected() }
         } message: { Text("保留音乐文件、当前歌单和光盘内容。") }
         .alert("用这份记录替换当前歌单和草稿？", isPresented: $replacing) {
-            Button("取消", role: .cancel) {}
+            Button(ui("取消","Cancel","キャンセル"), role: .cancel) {}
             Button("恢复歌单") { studio.restoreSelected() }
         } message: { Text("恢复成功后切回模拟模式，不会自动写入。") }
     }

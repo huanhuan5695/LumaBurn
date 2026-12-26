@@ -17,22 +17,22 @@ struct QualitySheet: View {
                 HStack(spacing: 12) {
                     DiscArt().frame(width: 46)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("CD 音质转换").font(.title2.bold()).stamped()
+                        Text(ui("CD 音质转换","CD conversion","CD 音質変換")).font(.title2.bold()).stamped()
                         Text(song.source.lastPathComponent).foregroundStyle(muted)
                             .lineLimit(1).truncationMode(.middle).help(song.source.path)
                     }
                 }
                 VStack(spacing: 13) {
-                    spec("原始音频", song.original.codec)
-                    spec("原始规格", song.original.summary)
+                    spec(ui("原始音频","Source","ソース"), song.original.codec)
+                    spec(ui("原始规格","Format","形式"), song.original.summary)
                     Seam()
-                    spec("预计输出响度", song.levelText)
-                    spec("原音采样峰值", song.meter.peak.map { String(format: "%.1f dBFS", $0) } ?? "静音")
-                    spec("响度增益", song.gain == 0 ? "保持原音" : song.gainText)
+                    spec(ui("预计输出响度","Output loudness","出力音量"), song.levelText)
+                    spec(ui("原音采样峰值","Source peak","ピーク"), song.meter.peak.map { String(format: "%.1f dBFS", $0) } ?? "静音")
+                    spec(ui("响度增益","Gain","ゲイン"), song.gain == 0 ? "保持原音" : song.gainText)
                     Seam()
-                    spec("刻录格式", "CD-DA · 线性 PCM")
-                    spec("输出规格", "44.1 kHz · 16 bit · 双声道")
-                    spec("转换状态", song.original.matchesCD ? "原生达标 · 无需重采样" : "已自动转换 · 规格已核对")
+                    spec(ui("刻录格式","Disc format","ディスク形式"), "CD-DA · 线性 PCM")
+                    spec(ui("输出规格","Output","出力形式"), "44.1 kHz · 16 bit · 双声道")
+                    spec(ui("转换状态","Conversion","変換状態"), song.original.matchesCD ? "原生达标 · 无需重采样" : "已自动转换 · 规格已核对")
                 }.padding(16).background(DisplayGlass()).bezel()
 
                 VStack(alignment: .leading, spacing: 7) {
@@ -53,7 +53,7 @@ struct QualitySheet: View {
                     }.font(.callout)
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
-                        Toggle("导出后用 WAV 替换歌单中的这一首", isOn: $replaceTrack)
+                        Toggle(ui("导出后用 WAV 替换歌单中的这一首","Replace this playlist track with the WAV","書き出した WAV に置換する"), isOn: $replaceTrack)
                             .toggleStyle(.checkbox).disabled(!operation.isEmpty)
                         Text(replaceTrack ? "保留磁盘上的源文件，曲序、歌曲信息和停顿不变。" : "只另存一份 WAV，当前歌单不变。")
                             .font(.callout).foregroundStyle(muted)
@@ -75,20 +75,20 @@ struct QualitySheet: View {
                     }.font(.callout)
                 }
                 HStack {
-                    Button("关闭") { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                    Button(ui("关闭","Close","閉じる")) { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
                     Spacer()
-                    Button("从原文件重新生成") {
+                    Button(ui("从原文件重新生成","Rebuild from source","元ファイルから再作成")) {
                         perform("正在重新生成音轨…") {
                             try await studio.reconvert(song)
                             return "已更新这首歌的刻录音轨。"
                         }
                     }.buttonStyle(ActionStyle())
-                    Button(song.exportedAndReplaced ? "已导出" : (replaceTrack ? "导出并替换…" : "导出 WAV…")) {
+                    Button(song.exportedAndReplaced ? "已导出" : (replaceTrack ? ui("导出并替换…","Export & replace…","書き出して置換…") : ui("导出 WAV…","Export WAV…","WAV 書き出し…"))) {
                         export(song)
                     }.buttonStyle(ActionStyle(primary: true)).disabled(song.exportedAndReplaced)
                 }.disabled(!operation.isEmpty)
             } else {
-                Button("关闭") { dismiss() }.buttonStyle(ActionStyle())
+                Button(ui("关闭","Close","閉じる")) { dismiss() }.buttonStyle(ActionStyle())
             }
         }.frame(width: 428).padding(24).foregroundStyle(ink).background(Titanium())
             .preferredColorScheme(.dark).interactiveDismissDisabled(!operation.isEmpty)

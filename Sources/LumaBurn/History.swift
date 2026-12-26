@@ -53,7 +53,8 @@ struct DiscReference: Codable, Equatable {
                     else { throw Problem("当前缓存已更改，请重新生成音轨。") }
                 } else {
                     let url = URL(fileURLWithPath: playlist.tracks[i])
-                    let original = try Audio.convert(url, into: folder)
+                    var original = try Audio.convert(url, into: folder)
+                    original.fades = playlist.fades?[i] ?? Fades()
                     guard original.meter.digest == playlist.fingerprints?[i], original.frames == frames[i]
                     else { throw Problem("源音频已改变。") }
                     song = try original.adjusted(playlist.gains?[i] ?? 0, in: folder)

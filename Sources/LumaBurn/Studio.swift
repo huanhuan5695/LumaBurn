@@ -10,8 +10,23 @@ enum Panel: String, Identifiable {
 
 @Observable @MainActor final class Studio {
     var album = Album() { didSet { scheduleSave() } }
-    var songs: [Song] = [] { didSet { scheduleSave() } }
-    var gap = 2 { didSet { if transition { stop() }; scheduleSave() } }
+    var songs: [Song] = [] {
+        didSet {
+            if !discs.isEmpty && (songs.map(\.id) != oldValue.map(\.id) || songs.map(\.frames) != oldValue.map(\.frames) || songs.map(\.info.pause) != oldValue.map(\.info.pause)) { discs = [] }
+            scheduleSave()
+        }
+    }
+    var discs = [Range<Int>]() { didSet { scheduleSave() } }
+    var discIndex = 0 { didSet { stop(); scheduleSave() } }
+    var discRange: Range<Int> { discs.indices.contains(discIndex) ? discs[discIndex] : songs.indices }
+    var discTitle: String { discs.isEmpty ? "" : "DISC \(discIndex+1) / \(discs.count)" }
+    var hasNext: Bool { discs.indices.contains(discIndex+1) }
+    var lastSpeed: Double? {
+        guard let drive, let value = preferences?.double(forKey: "verifiedSpeed:" + drive.name),
+              value > 0, rateOptions.contains(value) else { return nil }
+        return value
+    }
+    var gap = 2 { didSet { if transition { stop() }; if gap != oldValue { discs = [] }; scheduleSave() } }
     var minutes = 80 { didSet { scheduleSave() } }
     var speed = 0.0
     var rateOptions: [Double] { simulated ? CDRate.demo : (drive?.speeds ?? []) }
@@ -34,7 +49,7 @@ enum Panel: String, Identifiable {
         guard let drive, let disc = drive.disc, disc.kind == "CD-R", disc.blank, drive.capacity > 0 else { return nil }
         return drive.capacity
     }
-    var plan: Plan { Plan(songs: songs, gap: gap, capacity: audioCapacity ?? 0) }
+    var plan: Plan { Plan(songs: Array(songs[discRange]), gap: gap, capacity: audioCapacity ?? 0) }
     var reserveMinutes = CapacityGuide.defaultMinutes {
         didSet { preferences?.set(reserveMinutes, forKey: CapacityGuide.preferenceKey) }
     }
@@ -79,7 +94,7 @@ enum Panel: String, Identifiable {
     var historyReference: DiscReference? {
         if let referenceID { return history.first { $0.id == referenceID }?.reference }
         guard !songs.isEmpty else { return nil }
-        return DiscReference(plan, playlist: snapshot)
+        return DiscReference(plan, playlist: activeList)
     }
     var reader: Drive? { drives.first { $0.id == readerID } }
     var validationIssue: String? {
@@ -110,12 +125,23 @@ enum Panel: String, Identifiable {
     @ObservationIgnored private var inspection: Task<Void,Never>?
     private var reviewedFiles = [CacheStamp]()
     private var reviewedList: Playlist?
+    private var reviewedTracks = [UUID]()
     var checks = [Check]()
     var checking = false
     var reviewFeedback: String?
     var canBegin: Bool { loading.isEmpty && !checking && !checks.isEmpty && !checks.contains { $0.state == .blocked } && problem == nil }
     var snapshot: Playlist {
+        var result = playlist(for:songs)
+        if discs.indices.contains(discIndex) {
+            result.discEnds = discs.map(\.upperBound)
+            result.selectedDisc = discIndex
+        }
+        return result
+    }
+    var activeList: Playlist { playlist(for: plan.songs) }
+    private func playlist(for songs: [Song]) -> Playlist {
         Playlist(tracks: songs.map(\.source.path), gap: gap, minutes: minutes, info: songs.map(\.info),
+                 fades: songs.contains { $0.fades.active } ? songs.map(\.fades) : nil,
                  gains: songs.map(\.gain), album: album, fingerprints: songs.map(\.meter.digest),
                  exportedAndReplaced: songs.map(\.exportedAndReplaced))
     }
@@ -233,6 +259,7 @@ enum Panel: String, Identifiable {
                             }
                             if let info = replacing?.info?[index] { song.info = info }
                             else { song.info = await TrackInfo.from(url) }
+                            song.fades = replacing?.fades?[index] ?? Fades()
                             song.exportedAndReplaced = replacing?.exportedAndReplaced?[index] ?? false
                             return try song.adjusted(replacing?.gains?[index] ?? 0, in: folder)
                         } catch { song.discard(); throw error }
@@ -254,6 +281,10 @@ enum Panel: String, Identifiable {
                 if !prepared.isEmpty {
                     savedDraft = nil
                     songs += prepared
+                    if let replacing {
+                        discs = replacing.ranges
+                        discIndex = replacing.selectedDisc ?? 0
+                    }
                 }
                 if !failures.isEmpty { notice = "未能导入 \(failures.count) 首\n" + failures.prefix(6).joined(separator: "\n") }
             } catch {
@@ -312,6 +343,7 @@ enum Panel: String, Identifiable {
         let job = Task.detached {
             var next = try Audio.convert(song.source, into: folder)
             next.info = song.info
+            next.fades = song.fades
             next.exportedAndReplaced = song.exportedAndReplaced
             do { return try next.adjusted(song.gain, in: folder) }
             catch { next.discard(); throw error }
@@ -445,7 +477,7 @@ enum Panel: String, Identifiable {
             var url = song.wav
             if join, let i = songs.firstIndex(of: song), i + 1 < songs.count {
                 url = directory.appendingPathComponent("transition.wav")
-                transitionGap = plan.pause(before: i+1)
+                transitionGap = songs[i+1].info.pause ?? gap
                 try Audio.transition(song, songs[i+1], gap: transitionGap, to: url)
                 transition = true
             }
@@ -465,9 +497,10 @@ enum Panel: String, Identifiable {
         }
     }
     func step(_ delta: Int) {
-        guard !songs.isEmpty else { return }
-        let i = songs.firstIndex(where: { $0.id == playingID }) ?? (delta == 1 ? -1 : 0)
-        play(songs[(i + delta + songs.count) % songs.count])
+        let list = plan.songs
+        guard !list.isEmpty else { return }
+        let i = list.firstIndex(where: { $0.id == playingID }) ?? (delta == 1 ? -1 : 0)
+        play(list[(i + delta + list.count) % list.count])
     }
 
     func review() {
@@ -484,24 +517,26 @@ enum Panel: String, Identifiable {
 
     private func runChecks() {
         let current = plan, folder = directory
-        reviewedList = snapshot
-        reviewedFiles = songs.map { CacheStamp($0.wav) }
+        reviewedList = activeList
+        reviewedTracks = current.songs.map(\.id)
+        reviewedFiles = current.songs.map { CacheStamp($0.wav) }
         checks = [Check("目标设备", drive?.name ?? "模拟刻录 · 不写入光盘"),
                   Check("盘片容量", "\(storage(current.audioBytes)) / \(storage(current.capacityBytes))"),
                   Check("写入速度", requestedRate)]
+        if !discs.isEmpty { checks.insert(Check("当前分盘", discTitle), at: 0) }
         if !simulated, let warning = Safety.batteryWarning() {
             checks.append(Check("电源", warning, .warning, guidance: "建议连接电源后再确认写入。"))
         }
         if let guide = capacityGuide { checks.insert(guide.check, at: 2) }
         if let time = estimatedTime { checks.append(Check("理论写入", time + " · 不含封盘")) }
         if album.mode != .off {
-            if let error = album.problem(songs.map(\.info)) {
+            if let error = album.problem(current.songs.map(\.info)) {
                 checks.append(Check("CD-Text", error, .blocked, guidance: "返回编辑 →「专辑」，修改提示的文字或关闭 CD-Text，再检查。"))
             } else if !simulated && drive?.cdText != true {
                 checks.append(Check("CD-Text", "设备未报告文字写入支持", .blocked, guidance: "返回编辑 →「专辑」，将 CD-Text 设为「关闭」并保存。也可更换刻录机。"))
             } else {
                 do {
-                    _ = try album.block(songs.map(\.info))
+                    _ = try album.block(current.songs.map(\.info))
                     checks.append(Check("CD-Text", album.mode.rawValue + " · " + album.title))
                 } catch { checks.append(Check("CD-Text", error.localizedDescription, .blocked, guidance: "返回编辑 →「专辑」，精简文字或关闭 CD-Text，再检查。")) }
             }
@@ -557,18 +592,18 @@ enum Panel: String, Identifiable {
             checks.append(Check("电源", alert, .warning, guidance: "请接通电源后重新确认。"))
             return
         }
-        record = JobRecord(kind: simulated ? .demo : .burn, reference: DiscReference(plan, playlist: snapshot),
+        record = JobRecord(kind: simulated ? .demo : .burn, reference: DiscReference(plan, playlist: activeList),
                            device: drive?.name ?? "模拟刻录", medium: drive?.disc?.kind ?? "模拟盘片",
                            checks: checks.map { $0.id + "  " + $0.message }, rate: rateSummary)
         clock.reset(at: ProcessInfo.processInfo.systemUptime)
         phase = "正在检查音轨"
         panel = .progress
         do {
-            guard reviewedList == snapshot, reviewedFiles == songs.map({ CacheStamp($0.wav) }),
+            guard reviewedTracks == plan.songs.map(\.id), reviewedList == activeList, reviewedFiles == plan.songs.map({ CacheStamp($0.wav) }),
                   reviewedFiles.allSatisfy({ $0.valid }) else {
                 throw Problem("体检后歌单或音轨发生变化，请重新检查。")
             }
-            for song in songs { try Audio.validate(song.wav, frames: song.frames) }
+            for song in plan.songs { try Audio.validate(song.wav, frames: song.frames) }
             let tracks = try Disc.layout(plan)
             if simulated {
                 // Compress the demo, keeping it short even for slow speed choices.
@@ -804,6 +839,9 @@ enum Panel: String, Identifiable {
         write = nil
         verifying = false
         readTask = nil
+        if ok, record?.kind == .burn, record?.sealed == true, jobRate > 0, let device = record?.device {
+            preferences?.set(jobRate, forKey: "verifiedSpeed:" + device)
+        }
         reportOK = ok
         result = title
         details = message

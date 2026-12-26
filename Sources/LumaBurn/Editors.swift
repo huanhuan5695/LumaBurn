@@ -22,7 +22,7 @@ struct AlbumEditor: View {
             HStack {
                 DiscArt().frame(width: 44)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("专辑与曲目").font(.title2.bold()).stamped()
+                    Text(ui("专辑与曲目","Album and tracks","アルバムと曲目")).font(.title2.bold()).stamped()
                     Text("只修改这份歌单，保留源文件标签。").foregroundStyle(muted)
                 }
                 Spacer()
@@ -31,18 +31,18 @@ struct AlbumEditor: View {
                 }.fixedSize()
             }
             HStack {
-                TextField("专辑名称", text: $album.title)
-                TextField("专辑歌手", text: $album.artist)
-                Button("填入空白歌手") {
+                TextField(ui("专辑名称","Album title","アルバム名"), text: $album.title)
+                TextField(ui("专辑歌手","Album artist","アーティスト"), text: $album.artist)
+                Button(ui("填入空白歌手","Fill artist","歌手を補完")) {
                     for i in tracks.indices where tracks[i].artist.isEmpty { tracks[i].artist = album.artist }
                 }.disabled(album.artist.isEmpty)
             }
             VStack(spacing: 0) {
                 HStack {
                     Text("#").frame(width: 30)
-                    Text("歌曲名称").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("歌手").frame(width: 168, alignment: .leading)
-                    Text("曲前停顿").frame(width: 98)
+                    Text(ui("歌曲名称","Title","曲名")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(ui("歌手","Artist","歌手")).frame(width: 168, alignment: .leading)
+                    Text(ui("曲前停顿","Gap","曲間")).frame(width: 98)
                 }.foregroundStyle(muted).padding(10).background(DisplayGlass())
                 ScrollView {
                     VStack(spacing: 9) {
@@ -50,10 +50,10 @@ struct AlbumEditor: View {
                             HStack {
                                 Text(String(format: "%02d", i+1)).foregroundStyle(accent).monospacedDigit().frame(width: 30)
                                 TextField("标题", text: $tracks[i].title).accessibilityLabel("第 \(i+1) 轨标题")
-                                TextField("歌手", text: $tracks[i].artist).frame(width: 168).accessibilityLabel("第 \(i+1) 轨歌手")
+                                TextField(ui("歌手","Artist","歌手"), text: $tracks[i].artist).frame(width: 168).accessibilityLabel("第 \(i+1) 轨歌手")
                                 if i == 0 { Text("首轨").foregroundStyle(muted).frame(width: 98) }
                                 else {
-                                    Picker("曲前停顿", selection: $tracks[i].pause) {
+                                    Picker(ui("曲前停顿","Gap","曲間"), selection: $tracks[i].pause) {
                                         Text("默认 \(studio.gap) 秒").tag(nil as Int?)
                                         ForEach(0...5, id: \.self) { Text("\($0) 秒").tag(Optional($0)) }
                                     }.labelsHidden().frame(width: 98)
@@ -70,9 +70,9 @@ struct AlbumEditor: View {
                  "写入歌曲名与歌手。显示取决于播放器，部分车机不支持日文。"))
                 .foregroundStyle(error != nil || unsupported ? warning : muted).frame(height: 36, alignment: .leading)
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                Button(ui("取消","Cancel","キャンセル")) { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("保存设置") { studio.edit(album, tracks: tracks); dismiss() }
+                Button(ui("保存设置","Save","保存")) { studio.edit(album, tracks: tracks); dismiss() }
                     .buttonStyle(ActionStyle(primary: true)).disabled(error != nil)
             }
         }.textFieldStyle(.roundedBorder).frame(width: 632).padding(24)
@@ -128,7 +128,7 @@ struct LevelEditor: View {
             Text("从未均衡的音轨计算，最多提升 12 dB，调整时采样峰值上限为 −1 dBFS。应用后可直接试听，新增歌曲需重新匹配。")
                 .foregroundStyle(muted).fixedSize(horizontal: false, vertical: true).font(.callout)
             HStack {
-                Button("取消") { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                Button(ui("取消","Cancel","キャンセル")) { dismiss() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(fromReview ? "应用并重新体检" : "应用到当前歌单") {
                     studio.apply(mode, fromReview: fromReview)
@@ -187,15 +187,15 @@ struct InspectionView: View {
             HStack(spacing: 14) {
                 DiscArt().frame(width: 52)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("刻录前体检").font(.title2.bold()).stamped()
-                    Text("\(studio.songs.count) 轨  ·  " + timecode(Double(studio.plan.blocks)/75, roundUp: true)
+                    Text(ui("刻录前体检","Preflight","書き込み前の確認")).font(.title2.bold()).stamped()
+                    Text("\(studio.plan.songs.count) 轨  ·  " + timecode(Double(studio.plan.blocks)/75, roundUp: true)
                          + (studio.simulated ? "  ·  模拟盘片" : "  ·  空白 CD-R")).foregroundStyle(muted)
                 }
                 Spacer()
                 if studio.checking || !studio.loading.isEmpty { ProgressView().controlSize(.small) }
                 else {
                     let warnings = studio.checks.filter { $0.state == .warning }.count
-                    Text(!studio.canBegin ? "需处理" : warnings > 0 ? "\(warnings) 项提醒" : "检查通过")
+                    Text(!studio.canBegin ? ui("需处理","Blocked","要確認") : warnings > 0 ? "\(warnings) 项提醒" : ui("检查通过","Ready","準備完了"))
                         .font(.headline).foregroundStyle(studio.canBegin && warnings == 0 ? accent : warning)
                 }
             }
@@ -224,27 +224,27 @@ struct InspectionView: View {
             }.frame(height: issues.isEmpty ? 252 : (studio.simulated ? 326 : 270)).background(DisplayGlass()).bezel()
                 .sheet(isPresented: $showLevels) { LevelEditor(studio: studio, fromReview: true) }
             if !studio.simulated {
-                Picker("刻后验证", selection: $studio.verifyMode) {
+                Picker(ui("刻后验证","Verify","検証"), selection: $studio.verifyMode) {
                     ForEach(VerifyMode.allCases, id: \.self) { Text($0.rawValue) }
                 }.pickerStyle(.segmented)
                 Text(studio.verifyMode.hint).font(.callout).foregroundStyle(muted)
             }
-            Text(studio.simulated ? "仅演示写入和封盘过程，不会操作刻录机或读取光盘音频。" :
-                 "系统提示插入空白 CD 时请点「忽略」。写入后自动封盘，不能追加。请勿合盖或断开设备。")
+            Text(studio.simulated ? ui("仅演示写入和封盘过程，不会操作刻录机或读取光盘音频。","Simulation only. No access to disc audio or writer.","デモのみ。ディスクへの読み書きはありません。") :
+                 ui("系统提示插入空白 CD 时请点「忽略」。写入后自动封盘，不能追加。请勿合盖或断开设备。","Choose Ignore in the blank disc dialog. The CD will be finalized. Keep the lid open and drive connected.","空の CD の確認で「無視」を選びます。追記できません。接続を維持してください。"))
                 .foregroundStyle(studio.simulated ? muted : warning).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if !studio.loading.isEmpty {
                     Button("取消调整") { studio.cancelImport() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
                 } else {
-                    Button("返回编辑") { studio.leaveReview() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
+                    Button(ui("返回编辑","Edit","編集に戻る")) { studio.leaveReview() }.buttonStyle(ActionStyle()).keyboardShortcut(.cancelAction)
                 }
                 Spacer()
                 if !studio.simulated && studio.loading.isEmpty {
-                    Button("测试光驱（不写盘）") { studio.testRecorder() }
+                    Button(ui("测试光驱（不写盘）","Test drive only","ドライブテスト")) { studio.testRecorder() }
                         .buttonStyle(ActionStyle()).disabled(studio.checking)
                         .help("仅测试光驱独占、空白 CD-R、容量和请求写速。不会写入光盘。")
                 }
-                Button(studio.simulated ? "开始模拟" : "确认写入 CD-R") { studio.begin() }
+                Button(studio.simulated ? ui("开始模拟","Simulate","デモ開始") : ui("确认写入 CD-R","Burn CD-R","CD-R に書き込む")) { studio.begin() }
                     .buttonStyle(ActionStyle(primary: true, burn: !studio.simulated)).disabled(!studio.canBegin)
             }
         }.frame(width: 460)

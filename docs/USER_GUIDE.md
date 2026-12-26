@@ -1,4 +1,6 @@
-# LumaBurn 中文使用手册
+# LumaBurn 音乐 CD 操作参考
+
+**使用 2.0 请先看 [新版使用指南](V2.md)。** 从工作台进入「音乐 CD」后可参考下文，旧版本的下载和界面截图仅用于对照。
 
 [返回项目首页](../README.md) · [下载 v0.7.1](https://github.com/huanhuan5695/LumaBurn/releases/tag/v0.7.1) · [直接查看故障排查](#troubleshooting)
 

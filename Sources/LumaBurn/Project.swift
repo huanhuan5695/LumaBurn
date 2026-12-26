@@ -6,6 +6,7 @@ struct TrackInfo: Codable, Equatable {
     var title = ""
     var artist = ""
     var pause: Int?
+    var albumName: String?
 
     static func from(_ url: URL) async -> TrackInfo {
         let name = url.deletingPathExtension().lastPathComponent
@@ -15,6 +16,7 @@ struct TrackInfo: Codable, Equatable {
         let asset = AVURLAsset(url: url)
         for item in (try? await asset.load(.commonMetadata)) ?? [] {
             guard let value = try? await item.load(.stringValue), !value.isEmpty else { continue }
+            if item.commonKey == .commonKeyAlbumName { result.albumName = value }
             if item.commonKey == .commonKeyTitle { result.title = value }
             if item.commonKey == .commonKeyArtist { result.artist = value }
         }
@@ -68,17 +70,34 @@ struct Playlist: Codable, Equatable {
     let gap: Int
     let minutes: Int
     var info: [TrackInfo]?
+    var fades: [Fades]?
     var gains: [Double]?
     var album: Album?
     var fingerprints: [Data]?
     var exportedAndReplaced: [Bool]?
     // Only the local recovery draft remembers where the user saved the playlist.
     var savedPlaylistPath: String?
+    var discEnds: [Int]?
+    var selectedDisc: Int?
+    var ranges: [Range<Int>] {
+        guard let discEnds else { return [] }
+        var start = 0
+        var result = [Range<Int>]()
+        for end in discEnds {
+            guard end > start, end <= tracks.count, end-start <= 99 else { return [] }
+            result.append(start..<end)
+            start = end
+        }
+        return start == tracks.count ? result : []
+    }
 
     func validate() throws {
-        guard !tracks.isEmpty, tracks.allSatisfy({ $0.hasPrefix("/") }),
+        guard discEnds == nil || ranges.indices.contains(selectedDisc ?? 0),
+              !tracks.isEmpty, tracks.allSatisfy({ $0.hasPrefix("/") }),
               (0...5).contains(gap), [74,80].contains(minutes),
               info?.count ?? tracks.count == tracks.count,
+              fades?.count ?? tracks.count == tracks.count,
+              fades?.allSatisfy({ $0.valid }) != false,
               gains?.count ?? tracks.count == tracks.count,
               fingerprints?.count ?? tracks.count == tracks.count,
               exportedAndReplaced?.count ?? tracks.count == tracks.count,

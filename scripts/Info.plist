@@ -4,8 +4,8 @@
 <key>CFBundleExecutable</key><string>LumaBurn</string>
 <key>CFBundleName</key><string>LumaBurn</string>
 <key>CFBundleIdentifier</key><string>studio.lumaburn.mac</string>
-<key>CFBundleShortVersionString</key><string>0.7.1</string>
-<key>CFBundleVersion</key><string>13</string>
+<key>CFBundleShortVersionString</key><string>2.0.0</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>

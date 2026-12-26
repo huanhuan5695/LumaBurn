@@ -31,14 +31,14 @@ struct JobSheet: View {
                 if studio.demoRunning {
                     Text("模拟写速  " + studio.requestedRate + " · 加速演示").foregroundStyle(muted)
                 } else if !studio.verifying {
-                    readout("请求写速", value: studio.requestedRate)
-                    readout("实时写速", value: studio.liveRate.map(CDRate.label) ?? "暂无数据").monospacedDigit()
+                    readout(ui("请求写速","Requested speed","要求速度"), value: studio.requestedRate)
+                    readout(ui("实时写速","Current speed","現在の速度"), value: studio.liveRate.map(CDRate.label) ?? "暂无数据").monospacedDigit()
                 }
                 if let time = studio.clock.estimate { readout("预计剩余", value: "约 " + time + " · 不含验盘") }
                 if let alert = studio.powerAlert { Text(alert).foregroundStyle(warning) }
                 if let alert = studio.clock.warning { Text(alert).foregroundStyle(warning) }
                 Text((studio.demoRunning ? "模拟模式 · " : "") + "\(Int(studio.progress * 100))%").monospacedDigit()
-                Button(studio.demoRunning ? "取消模拟" : studio.verifying ? "停止验证" : "中止刻录") {
+                Button(studio.demoRunning ? ui("取消模拟","Cancel demo","デモ中止") : studio.verifying ? ui("停止验证","Stop verification","検証停止") : ui("中止刻录","Abort burn","書き込み中止")) {
                     if studio.demoRunning || studio.verifying { studio.cancel() } else { ask = true }
                 }.disabled(studio.abortRequested)
             case .report:
@@ -57,27 +57,37 @@ struct JobSheet: View {
                 }.frame(height: 118).background(DisplayGlass()).bezel()
                 if let message = studio.historyWarning { Text(message).foregroundStyle(warning) }
                 HStack {
-                    Button("导出报告") { studio.export() }.buttonStyle(ActionStyle())
+                    Button(ui("导出报告","Report","レポート")) { studio.export() }.buttonStyle(ActionStyle())
                     Spacer()
                     if studio.record?.sealed == true || studio.record?.kind == .check {
-                        Button("重新验盘…") { studio.showHistory(recheck: true) }.buttonStyle(ActionStyle())
+                        Button(ui("重新验盘…","Verify again…","再検証…")) { studio.showHistory(recheck: true) }.buttonStyle(ActionStyle())
                     } else {
-                        Button("查看记录") { studio.showHistory(recheck: true) }.buttonStyle(ActionStyle())
+                        Button(ui("查看记录","History","履歴")) { studio.showHistory(recheck: true) }.buttonStyle(ActionStyle())
                     }
-                    Button("完成") { studio.panel = nil; studio.refresh() }.buttonStyle(ActionStyle(primary: true)).keyboardShortcut(.defaultAction)
+                    if studio.hasNext && studio.reportOK && (studio.demoRunning || studio.record?.kind == .burn) {
+                        Button(ui("下一张","Next disc","次のディスク")) {
+                            studio.discIndex += 1
+                            studio.panel = nil
+                            studio.refresh()
+                            if !studio.simulated { studio.notice = "请换入下一张空白 CD-R，再检查并确认。" }
+                        }.buttonStyle(ActionStyle())
+                    }
+                    Button(ui("完成","Done","完了")) { studio.panel = nil; studio.refresh() }.buttonStyle(ActionStyle(primary: true)).keyboardShortcut(.defaultAction)
                 }
             }
         }.frame(width: panel == .history ? 632 : panel == .review ? 460 : 390).padding(30).foregroundStyle(ink).background(Titanium()).preferredColorScheme(.dark).interactiveDismissDisabled()
-            .alert("中止后这张 CD-R 可能无法再用", isPresented: $ask) {
-                Button("继续刻录",role: .cancel) {}
-                Button("中止刻录",role: .destructive) { studio.cancel() }
+            .alert(ui("中止后这张 CD-R 可能无法再用","Stopping may make this CD-R unusable.","中止すると CD-R が使用できなくなる可能性があります。"), isPresented: $ask) {
+                Button(ui("继续刻录","Continue burn","書き込み続行"),role: .cancel) {}
+                Button(ui("中止刻录","Abort burn","書き込み中止"),role: .destructive) { studio.cancel() }
             }
     }
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let bench = Workbench()
     let studio = Studio(draft: .local, preferences: .standard, historyStore: .local)
     func applicationDidFinishLaunching(_ notification: Notification) {
+        bench.open(.data)
         let center = DRNotificationCenter.currentRunLoop()
         center?.addObserver(self, selector: #selector(deviceChanged(_:)), name: Notification.Name.DRDeviceStatusChanged.rawValue, object: nil)
         center?.addObserver(self, selector: #selector(deviceChanged(_:)), name: Notification.Name.DRDeviceDisappeared.rawValue, object: nil)
@@ -91,15 +101,17 @@ struct JobSheet: View {
         if note.name == Notification.Name.DRDeviceDisappeared ||
             state == DRDeviceMediaStateInTransition || state == DRDeviceMediaStateNone {
             studio.mediaChanged(id)
+            bench.mediaChanged(id)
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        studio.running ? .terminateCancel : .terminateNow
+        (studio.running || bench.busy) ? .terminateCancel : .terminateNow
     }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { !studio.running }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { !studio.running && !bench.busy }
     func applicationWillTerminate(_ notification: Notification) {
         DRNotificationCenter.currentRunLoop()?.removeObserver(self, name: nil, object: nil)
+        bench.invalidate()
         studio.cleanup()
     }
 }
@@ -108,7 +120,7 @@ struct JobSheet: View {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         Window("LumaBurn", id: "main") {
-            Workspace(studio: delegate.studio)
+            Home(studio: delegate.studio, bench: delegate.bench)
         }.defaultSize(width: 1080, height: 738).windowStyle(.hiddenTitleBar)
             .windowResizability(.contentMinSize)
     }

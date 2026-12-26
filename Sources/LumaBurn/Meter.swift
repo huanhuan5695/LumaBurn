@@ -3,6 +3,7 @@ import CryptoKit
 import CDSupport
 
 struct Measurement: Equatable {
+    var waveform = [Float]()
     var digest = Data()
     var peak: Double?
     var loudness: Double?
@@ -25,6 +26,8 @@ struct Measurement: Equatable {
             throw Problem("无法分配音频分析缓冲区")
         }
         var hash = SHA256(), meter = LBFilter(), peak = 0.0
+        var waveform = [Float]()
+        var localPeak = 0.0
         var hops = [Double](), blocks = [Double]()
         var total = 0, pending = 0, energy = 0.0
         while total < frames {
@@ -38,10 +41,13 @@ struct Measurement: Equatable {
             var offset = 0
             while offset < count {
                 let n = min(4410 - pending, count - offset)
-                energy += lb_energy(&meter, data + 2 * offset, Int32(n), &peak)
+                energy += lb_energy(&meter, data + 2 * offset, Int32(n), &localPeak)
+                peak = max(peak,localPeak)
                 pending += n
                 offset += n
                 if pending == 4410 {
+                    waveform.append(Float(localPeak))
+                    localPeak = 0
                     hops.append(energy)
                     if hops.count >= 4 { blocks.append(hops.suffix(4).reduce(0,+) / 17640) }
                     energy = 0
@@ -50,7 +56,8 @@ struct Measurement: Equatable {
             }
         }
         guard total == frames else { throw Problem("音轨长度发生变化") }
-        return Measurement(digest: Data(hash.finalize()), peak: peak > 0 ? 20 * log10(peak) : nil,
+        if pending > 0 { waveform.append(Float(localPeak)) }
+        return Measurement(waveform: waveform, digest: Data(hash.finalize()), peak: peak > 0 ? 20 * log10(peak) : nil,
                            loudness: integrated(blocks), energies: blocks)
     }
 }
@@ -87,11 +94,12 @@ extension Song {
         updated.gain = 0
         updated.mix = nil
         updated.mixDigest = nil
-        guard abs(requested) > 0.0001 else { return updated }
-        let value = min(requested, -1 - (meter.peak ?? -100))
+        guard fades.valid else { throw Problem("淡入淡出参数无效") }
+        guard abs(requested) > 0.0001 || fades.active else { return updated }
+        let value = requested == 0 ? 0 : min(requested, -1 - (meter.peak ?? -100))
         let url = folder.appendingPathComponent(UUID().uuidString + ".wav")
         do {
-            try Audio.applyGain(value, input: master, output: url, frames: frames)
+            try Audio.applyGain(value, input: master, output: url, frames: frames, fades:fades)
             updated.mixDigest = try Measurement.scan(url, frames: frames, levels: false).digest
             updated.mix = url
             updated.gain = value
@@ -104,7 +112,7 @@ extension Song {
 }
 
 extension Audio {
-    static func applyGain(_ db: Double, input: URL, output: URL, frames: Int) throws {
+    static func applyGain(_ db: Double, input: URL, output: URL, frames: Int, fades: Fades = Fades()) throws {
         let source = try AVAudioFile(forReading: input)
         let dest = try AVAudioFile(forWriting: output, settings: pcm.settings)
         let factor = Float(pow(10, db / 20))
@@ -115,7 +123,7 @@ extension Audio {
             try source.read(into: buffer)
             guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { throw Problem("音轨不完整") }
             for ch in 0..<2 {
-                for i in 0..<Int(buffer.frameLength) { channels[ch][i] *= factor }
+                for i in 0..<Int(buffer.frameLength) { channels[ch][i] *= factor * fades.scale(written+i, frames:frames) }
             }
             try dest.write(from: buffer)
             written += Int(buffer.frameLength)

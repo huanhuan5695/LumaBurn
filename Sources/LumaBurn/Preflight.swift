@@ -92,6 +92,11 @@ struct Check: Identifiable {
                                 guidance: "切歌时音量可能忽大忽小。车载播放建议选「车载均衡」。想保留原有强弱，可直接继续。",
                                 levels: levels))
         }
+        let silences = plan.songs.indices.filter { plan.songs[$0].meter.quiet.longest >= 5 }.map { String($0 + 1) }
+        if !silences.isEmpty {
+            checks.append(Check("长静音", "第 " + silences.joined(separator:"、") + " 轨有连续 5 秒以上低电平", .warning,
+                                guidance:"点击「CD 音质」左侧的波形图标，拖动试听并核对片头、片尾。"))
+        }
         let quiet = plan.songs.indices.filter { plan.songs[$0].meter.loudness == nil }.map { String($0 + 1) }
         if !quiet.isEmpty {
             checks.append(Check("低响度", "第 \(quiet.joined(separator: "、")) 轨低于测量门限", .warning,

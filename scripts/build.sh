@@ -14,6 +14,10 @@ if [[ ! -f "$res/AppIcon.icns" || scripts/Assets.swift -nt "$res/AppIcon.icns" ]
   swiftc -O scripts/Assets.swift -o .build/assets
   .build/assets "$res" .build/AppIcon.iconset
 fi
-codesign --force --sign - "$app"
+if [[ -n "${LUMABURN_SIGN_IDENTITY:-}" ]]; then
+  codesign --force --options runtime --timestamp --sign "$LUMABURN_SIGN_IDENTITY" "$app"
+else
+  codesign --force --sign - "$app"
+fi
 codesign --verify --strict "$app"
 echo "$app"

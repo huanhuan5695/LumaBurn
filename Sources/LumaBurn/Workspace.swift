@@ -3,8 +3,14 @@ import UniformTypeIdentifiers
 
 struct Workspace: View {
     @Bindable var studio: Studio
+    var home: () -> Void = {}
+    var mp3: () -> Void = {}
+    @AppStorage("audioPro") private var pro = true
     @State private var targeted = false
     @State private var confirmClear = false
+    @State private var showSplit = false
+    @State private var showCover = false
+    @State private var wave: Song?
     @State private var showAlbum = false
     @State private var showLevels = false
     @State private var showRates = false
@@ -26,7 +32,7 @@ struct Workspace: View {
             HStack(spacing: 22) {
                 player
                 Button { studio.review() } label: {
-                    Label(studio.simulated ? "模拟刻录" : "检查并刻录", systemImage: studio.simulated ? "play.circle.fill" : "flame.fill")
+                    Label(studio.simulated ? ui("模拟刻录","Simulate","シミュレーション") : ui("检查并刻录","Review & burn","確認して書き込む"), systemImage: studio.simulated ? "play.circle.fill" : "flame.fill")
                 }.buttonStyle(ActionStyle(primary: true,large: true,burn: !studio.simulated))
                     .disabled(studio.problem != nil || studio.busy).frame(width: 334)
             }.padding(.horizontal, 20).frame(height: 86).background(Titanium(trim:true))
@@ -36,6 +42,9 @@ struct Workspace: View {
         .tint(accent).preferredColorScheme(.dark)
         .onReceive(tick) { _ in studio.syncPlayer() }
         .onReceive(scan) { _ in studio.refresh() }
+        .sheet(isPresented: $showSplit) { SplitEditor(studio:studio) }
+        .sheet(isPresented: $showCover) { CoverEditor(studio:studio) }
+        .sheet(item:$wave) { song in WaveEditor(studio:studio, song:song) }
         .sheet(isPresented: $showAlbum) { AlbumEditor(studio: studio) }
         .sheet(isPresented: $showLevels) { LevelEditor(studio: studio) }
         .sheet(item: $quality) { song in
@@ -44,21 +53,25 @@ struct Workspace: View {
         .sheet(isPresented: Binding(get: { studio.panel != nil }, set: { if !$0 && !studio.running { studio.panel = nil } })) {
             if let panel = studio.panel { JobSheet(studio: studio, panel: panel) }
         }
-        .alert("移除全部曲目？", isPresented: $confirmClear) {
-            Button("取消", role: .cancel) {}
-            Button("清空歌单", role: .destructive) { studio.clear() }
-        } message: { Text("会一并移除自动保存的草稿，原始音乐文件和手动保存的歌单会保留。") }
-        .alert("音乐 CD", isPresented: Binding(get: { studio.notice != nil }, set: { if !$0 { studio.notice = nil } })) {
-            Button("好") { studio.notice = nil }
+        .alert(ui("移除全部曲目？","Remove all tracks?","全曲を削除しますか？"), isPresented: $confirmClear) {
+            Button(ui("取消","Cancel","キャンセル"), role: .cancel) {}
+            Button(ui("清空歌单","Clear playlist","全曲削除"), role: .destructive) { studio.clear() }
+        } message: { Text(ui("会一并移除自动保存的草稿，原始音乐文件和手动保存的歌单会保留。","This removes the draft. Your files and saved playlists are kept.","下書きも削除します。元ファイルと保存済みの曲順は残ります。")) }
+        .alert(ui("音乐 CD","Audio CD","音楽 CD"), isPresented: Binding(get: { studio.notice != nil }, set: { if !$0 { studio.notice = nil } })) {
+            Button(ui("好","OK","OK")) { studio.notice = nil }
         } message: { Text(studio.notice ?? "") }
     }
 
     var header: some View {
         HStack(spacing: 13) {
-            DiscArt().frame(width: 33)
+            Button(action: home) { Label(ui("工作台","Home","ホーム"), systemImage:"chevron.left") }.buttonStyle(ActionStyle())
             Text("LumaBurn").font(.custom("HelveticaNeue-BoldItalic",size: 27)).tracking(-0.8)
                 .foregroundStyle(silver).stamped()
-            Text("音乐 CD").font(.system(size: 13,weight:.semibold)).foregroundStyle(muted).stamped()
+            Menu(ui("制作","Create","作成")) {
+                Button(ui("智能分盘…","Split discs…","分割…")) { showSplit = true }
+                Button(ui("专辑封套 PDF…","Cover PDF…","ジャケット PDF…")) { showCover = true }
+                Button(ui("转为 MP3 光盘（添加原文件）","Add originals to MP3 disc","MP3 ディスクに元ファイルを追加"), action: mp3)
+            }.fixedSize().disabled(studio.songs.isEmpty)
             Spacer()
             if studio.draftStatus.isEmpty { Vent().frame(maxWidth: 140) }
             else {
@@ -66,11 +79,11 @@ struct Workspace: View {
                     .font(.callout).foregroundStyle(studio.draftStatus.contains("失败") ? warning : muted)
             }
             Spacer()
-            Button { studio.showHistory() } label: { Label("历史与验盘", systemImage: "clock.arrow.circlepath") }.buttonStyle(ActionStyle())
+            Button { studio.showHistory() } label: { Label(ui("历史与验盘","History","履歴と検証"), systemImage: "clock.arrow.circlepath") }.buttonStyle(ActionStyle())
                 .keyboardShortcut("y").help("查看记录、恢复歌单或只读验证已刻录的音乐 CD")
-            Button { studio.open() } label: { Label("打开歌单", systemImage: "folder.fill") }.buttonStyle(ActionStyle())
+            Button { studio.open() } label: { Label(ui("打开歌单","Open","開く"), systemImage: "folder.fill") }.buttonStyle(ActionStyle())
                 .keyboardShortcut("o").help("打开保存的歌单并替换当前列表")
-            Button { studio.save() } label: { Label("保存歌单", systemImage: "square.and.arrow.down.fill") }.buttonStyle(ActionStyle())
+            Button { studio.save() } label: { Label(ui("保存歌单","Save","保存"), systemImage: "square.and.arrow.down.fill") }.buttonStyle(ActionStyle())
                 .disabled(studio.songs.isEmpty).keyboardShortcut("s").help("保存路径、曲序、响度增益、间隔与专辑信息")
         }.padding(.horizontal, 22).frame(height: 60)
             .background(Titanium(trim:true).ignoresSafeArea(edges:.top)).disabled(studio.busy)
@@ -80,33 +93,43 @@ struct Workspace: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Image(systemName: "music.note.list").font(.system(size: 17, weight: .semibold)).foregroundStyle(silver)
-                Text("刻录歌单").fixedSize().font(.system(size: 16, weight: .semibold)).stamped()
-                Text("\(studio.songs.count) 首").font(.system(size:12,weight:.semibold)).monospacedDigit()
+                Text(ui("刻录歌单","Playlist","曲順")).fixedSize().font(.system(size: 16, weight: .semibold)).stamped()
+                Text("\(studio.plan.songs.count) 首").font(.system(size:12,weight:.semibold)).monospacedDigit()
                     .foregroundStyle(muted).padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.black.opacity(0.45),in: Capsule())
                 Spacer()
                 if !studio.songs.isEmpty {
-                    Button { showAlbum = true } label: { Label("专辑", systemImage: "text.badge.plus").fixedSize() }
+                    Button { showAlbum = true } label: { Label(ui("专辑","Album","アルバム"), systemImage: "text.badge.plus").fixedSize() }
                         .buttonStyle(ActionStyle()).help("编辑 CD-Text、歌曲资料和逐曲停顿")
-                    Button { showLevels = true } label: { Label("响度", systemImage: "waveform") }
+                    Button { showLevels = true } label: { Label(ui("响度","Levels","音量"), systemImage: "waveform") }
                         .buttonStyle(ActionStyle()).help("匹配整张歌单的响度")
-                    Button("清空") { confirmClear = true }.buttonStyle(ActionStyle())
+                    Button(ui("清空","Clear","クリア")) { confirmClear = true }.buttonStyle(ActionStyle())
                 }
-                Button { studio.pick() } label: { Label("添加音乐", systemImage: "plus").fixedSize() }
+                Button { studio.pick() } label: { Label(ui("添加音乐","Add","追加"), systemImage: "plus").fixedSize() }
                     .buttonStyle(ActionStyle(primary: true)).keyboardShortcut("i")
             }.padding(.horizontal, 16).frame(height: 54).disabled(studio.busy)
                 .background(vertical([0x515862,0x3a4048,0x292e34]))
             Seam()
+            if !studio.discs.isEmpty {
+                HStack {
+                    Picker(ui("本次刻录","Current disc","対象ディスク"), selection:$studio.discIndex) {
+                        ForEach(studio.discs.indices,id:\.self) { i in Text("DISC \(i+1) / \(studio.discs.count)").tag(i) }
+                    }.fixedSize()
+                    Spacer()
+                    Text("编辑曲序或停顿后重新分盘").font(.callout).foregroundStyle(muted)
+                    Button(ui("全部曲目","All tracks","全曲")) { studio.discs = [] }
+                }.padding(9).disabled(studio.busy)
+            }
             if !studio.songs.isEmpty {
                 let plan = studio.plan
                 HStack(spacing: 14) {
-                    statistic("歌曲总时长", timecode(plan.musicSeconds.rounded()), icon: "clock")
+                    statistic(ui("歌曲总时长","Music time","演奏時間"), timecode(plan.musicSeconds.rounded()), icon: "clock")
                         .help("所有歌曲的净时长，不含另加的曲间停顿")
                     Divider()
-                    statistic("原文件合计", storage(plan.sourceBytes), icon: "doc.on.doc")
+                    statistic(ui("原文件合计","Source size","元の容量"), storage(plan.sourceBytes), icon: "doc.on.doc")
                         .help("按导入时的原文件大小逐曲相加，重复曲目也计入")
                     Divider()
-                    statistic("音乐 CD 占用", storage(plan.audioBytes), icon: "opticaldisc")
+                    statistic(ui("音乐 CD 占用","Audio CD size","CD 使用量"), storage(plan.audioBytes), icon: "opticaldisc")
                         .help("按 CD-DA 音频扇区计算，含曲间停顿和扇区补齐")
                 }.frame(height: 40).padding(.horizontal, 20).padding(.vertical, 11)
                     .background(vertical([0x10171d,0x1c242c]))
@@ -117,8 +140,8 @@ struct Workspace: View {
                 else {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            ForEach(Array(studio.songs.enumerated()), id: \.element.id) { index, song in
-                                row(song, index)
+                            ForEach(Array(studio.plan.songs.enumerated()), id: \.element.id) { index, song in
+                                row(song, index + studio.discRange.lowerBound)
                             }
                         }
                     }.disabled(!studio.loading.isEmpty)
@@ -127,7 +150,7 @@ struct Workspace: View {
                     VStack(spacing: 14) {
                         ProgressView().controlSize(.small)
                         Text(studio.loading).lineLimit(1).truncationMode(.middle).frame(maxWidth: 360)
-                        Button("取消") { studio.cancelImport() }
+                        Button(ui("取消","Cancel","キャンセル")) { studio.cancelImport() }
                     }.padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                 }
             }
@@ -179,10 +202,10 @@ struct Workspace: View {
                     .buttonStyle(ActionStyle(primary: true))
                 Text("添加其他音乐将替换上次草稿").font(.callout).foregroundStyle(muted)
             }
-            Text("把音乐拖到这里").font(.system(size: 20, weight: .semibold)).stamped()
+            Text(ui("把音乐拖到这里","Drop music here","音楽をドロップ")).font(.system(size: 20, weight: .semibold)).stamped()
             Text("MP3   ·   FLAC   ·   WAV   ·   AAC   ·   ALAC   ·   AIFF")
                 .font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(muted)
-            Button { studio.demo() } label: { Label("载入示例歌单",systemImage: "play.circle.fill") }
+            Button { studio.demo() } label: { Label(ui("载入示例歌单","Load demo tracks","サンプル曲を読み込む"),systemImage: "play.circle.fill") }
                 .buttonStyle(ActionStyle()).padding(.top, 7)
         }.frame(maxWidth: .infinity,maxHeight: .infinity)
             .background(RadialGradient(colors: [Color(rgb:0x32383f),paper],center: .center,startRadius: 20,endRadius: 310))
@@ -190,13 +213,14 @@ struct Workspace: View {
 
     func row(_ song: Song, _ i: Int) -> some View {
         let current = studio.playingID == song.id
-        let duplicate = studio.plan.duplicates[i]
+        let track = i - studio.discRange.lowerBound
+        let duplicate = studio.plan.duplicates[track]
         let guide = studio.capacityGuide
-        let overDisc = guide?.firstBeyondDisc == i
-        let crosses = guide?.firstBeyondLine == i
+        let overDisc = guide?.firstBeyondDisc == track
+        let crosses = guide?.firstBeyondLine == track
         return HStack(spacing: 12) {
             Image(systemName: "line.3.horizontal").font(.caption).foregroundStyle(muted.opacity(0.65))
-            Text(String(format: "%02d", i + 1)).monospacedDigit().foregroundStyle(muted)
+            Text(String(format: "%02d", track + 1)).monospacedDigit().foregroundStyle(muted)
             Button { studio.play(song) } label: {
                 Image(systemName: current && studio.isPlaying && !studio.transition ? "pause.fill" : "play.fill")
                     .font(.system(size:11,weight:.bold)).foregroundStyle(current ? accent : ink).frame(width: 29, height: 29)
@@ -212,24 +236,26 @@ struct Workspace: View {
                     }
                     Text(song.source.pathExtension.uppercased())
                     if let bytes = song.sourceBytes { Text(storage(bytes)).monospacedDigit() }
-                    Text(song.original.matchesCD ? "原生达标" : "已转换").foregroundStyle(accent)
+                    Text(song.original.matchesCD ? ui("原生达标","Native","標準") : ui("已转换","Converted","変換済")).foregroundStyle(accent)
                     if let duplicate { Text("同第 \(duplicate+1) 轨").foregroundStyle(warning) }
                     if song.gain != 0 { Text(song.gainText).foregroundStyle(accent) }
-                    if song.clipped { Text("可能削波").foregroundStyle(.orange) }
+                    if song.clipped { Text(ui("可能削波","Clipping","クリップ")).foregroundStyle(.orange) }
                     if song.frames < 4 * 44100 { Text("不足 4 秒").foregroundStyle(.red) }
                 }.font(.caption).foregroundStyle(muted).lineLimit(1)
             }
             Spacer(minLength: 2)
+            Button { studio.stop(); wave = song } label: { Image(systemName:"waveform").frame(width:22,height:26) }
+                .buttonStyle(.plain).foregroundStyle(accent).help("波形、静音与淡入淡出")
             Button { quality = song } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.triangle.2.circlepath")
-                    Text("CD 音质")
+                    Text(ui("CD 音质","CD audio","CD 音質"))
                 }.font(.system(size: 11, weight: .medium)).foregroundStyle(accent)
                     .padding(.horizontal, 8).frame(height: 24)
                     .background(vertical([0x343e47, 0x182129])).bezel(5).fixedSize()
             }.buttonStyle(.plain).help("查看音频规格、转换为 CD 音质或导出 WAV")
             .accessibilityLabel("CD 音质 · \(song.name)")
-            if i + 1 < studio.songs.count {
+            if i + 1 < studio.discRange.upperBound {
                 Button { studio.play(song, join: true) } label: {
                     Image(systemName: "waveform.path").foregroundStyle(current && studio.transition ? accent : muted)
                         .frame(width: 26,height: 28).contentShape(Rectangle())
@@ -249,9 +275,9 @@ struct Workspace: View {
         .contextMenu {
             Button("转换为 CD 音质…") { quality = song }
             Divider()
-            Button("上移") { studio.move(i, to: i - 1) }.disabled(i == 0)
-            Button("下移") { studio.move(i, to: i + 1) }.disabled(i + 1 >= studio.songs.count)
-            Button("试听与下一首的衔接") { studio.play(song, join: true) }.disabled(i + 1 >= studio.songs.count)
+            Button(ui("上移","Move up","上へ")) { studio.move(i, to: i - 1) }.disabled(i == 0)
+            Button(ui("下移","Move down","下へ")) { studio.move(i, to: i + 1) }.disabled(i + 1 >= studio.discRange.upperBound)
+            Button("试听与下一首的衔接") { studio.play(song, join: true) }.disabled(i + 1 >= studio.discRange.upperBound)
             Divider()
             Button("移除") { studio.remove(i) }
         }
@@ -269,7 +295,7 @@ struct Workspace: View {
             Button { studio.step(-1) } label: { Image(systemName: "backward.end.fill") }
                 .buttonStyle(TransportStyle(size: 34)).help("上一首")
             Button {
-                if let song = studio.current ?? studio.songs.first { studio.play(song, join: studio.transition) }
+                if let song = studio.current ?? studio.plan.songs.first { studio.play(song, join: studio.transition) }
             } label: {
                 Image(systemName: studio.isPlaying ? "pause.fill" : "play.fill").offset(x: studio.isPlaying ? 0 : 1)
             }.buttonStyle(TransportStyle(size: 48,active: studio.isPlaying)).keyboardShortcut(.space,modifiers: [])
@@ -277,10 +303,10 @@ struct Workspace: View {
                 .buttonStyle(TransportStyle(size: 34)).help("下一首")
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(studio.transition ? "衔接试听 · \(studio.transitionGap) 秒间隔" : studio.current?.displayName ?? studio.songs.first?.displayName ?? "暂无播放曲目")
+                    Text(studio.transition ? "衔接试听 · \(studio.transitionGap) 秒间隔" : studio.current?.displayName ?? studio.plan.songs.first?.displayName ?? ui("暂无播放曲目","No track","曲なし"))
                         .font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
-                    Text(timecode(studio.elapsed) + " / " + timecode(studio.current == nil ? (studio.songs.first?.seconds ?? 0) : studio.duration))
+                    Text(timecode(studio.elapsed) + " / " + timecode(studio.current == nil ? (studio.plan.songs.first?.seconds ?? 0) : studio.duration))
                         .font(.system(size: 12,design:.monospaced)).foregroundStyle(accent)
                 }
                 Slider(value: Binding(get: { studio.elapsed }, set: { studio.seek($0) }), in: 0...max(1,studio.duration))
@@ -294,51 +320,65 @@ struct Workspace: View {
             CapacityDisplay(studio: studio)
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Text("刻录设置").font(.system(size: 16,weight: .semibold)).stamped()
+                    Text(ui("刻录设置","Settings","設定")).font(.system(size: 16,weight: .semibold)).stamped()
                     Spacer()
+                    Button(pro ? ui("简洁模式","Basic","簡易") : ui("专业模式","Advanced","詳細")) { pro.toggle() }.buttonStyle(.link).font(.callout)
+                    if pro {
                     Button { showRates = true } label: {
-                        Label("读写参数", systemImage: "speedometer").font(.callout)
+                        Label(ui("读写参数","Drive info","ドライブ情報"), systemImage: "speedometer").font(.callout)
                     }.buttonStyle(.plain).foregroundStyle(accent)
                         .popover(isPresented: $showRates, arrowEdge: .leading) { rateInfo }
+                    }
                     Button { studio.refresh() } label: {
                         Image(systemName: "arrow.clockwise").frame(width: 20,height: 22)
                     }.buttonStyle(.plain).help("刷新刻录机")
                 }.padding(.horizontal, 15).frame(height: 44)
                     .background(vertical([0x515862,0x3a4048,0x292e34]))
                 Seam()
-                setting("刻录机", studio.simulated ? "模拟刻录" : studio.drive?.name ?? "设备已断开") {
-                    Picker("刻录机", selection: $studio.selectedDrive) {
-                        Text("模拟刻录").tag("")
-                        if !studio.simulated && studio.drive == nil { Text("设备已断开").tag(studio.selectedDrive) }
+                setting(ui("刻录机","Recorder","ドライブ"), studio.simulated ? ui("模拟刻录","Simulate","シミュレーション") : studio.drive?.name ?? ui("设备已断开","Disconnected","未接続")) {
+                    Picker(ui("刻录机","Recorder","ドライブ"), selection: $studio.selectedDrive) {
+                        Text(ui("模拟刻录","Simulate","シミュレーション")).tag("")
+                        if !studio.simulated && studio.drive == nil { Text(ui("设备已断开","Disconnected","未接続")).tag(studio.selectedDrive) }
                         ForEach(studio.drives) { drive in Text(drive.name).tag(drive.id) }
                     }.pickerStyle(.inline).labelsHidden()
                 }
                 if studio.simulated {
                     Seam()
-                    setting("盘片时长", "\(studio.minutes) 分钟") {
-                        Picker("盘片时长", selection: $studio.minutes) {
-                            Text("74 分钟").tag(74)
-                            Text("80 分钟").tag(80)
+                    setting(ui("盘片时长","Capacity","収録時間"), "\(studio.minutes) 分钟") {
+                        Picker(ui("盘片时长","Capacity","収録時間"), selection: $studio.minutes) {
+                            Text(ui("74 分钟","74 min","74 分")).tag(74)
+                            Text(ui("80 分钟","80 min","80 分")).tag(80)
                         }.pickerStyle(.inline).labelsHidden()
                     }
                 }
+                if pro {
                 Seam()
-                setting("刻录速度", studio.requestedRate) {
-                    Picker("刻录速度", selection: $studio.speed) {
-                        Text(studio.simulated ? "自动（模拟）" : "自动").tag(0.0)
+                setting(ui("刻录速度","Speed","速度"), studio.requestedRate) {
+                    Picker(ui("刻录速度","Speed","速度"), selection: $studio.speed) {
+                        Text(studio.simulated ? ui("自动（模拟）","Auto (demo)","自動（デモ）") : ui("自动","Auto","自動")).tag(0.0)
                         ForEach(studio.rateOptions, id: \.self) { value in Text(CDRate.label(value)).tag(value) }
                     }.pickerStyle(.inline).labelsHidden()
                 }.disabled(studio.rateOptions.isEmpty)
                 Seam()
-                setting("曲间停顿", studio.plan.pauseSummary) {
-                    Picker("曲间停顿", selection: $studio.gap) {
+                setting(ui("曲间停顿","Gap","曲間"), studio.plan.pauseSummary) {
+                    Picker(ui("曲间停顿","Gap","曲間"), selection: $studio.gap) {
                         ForEach(0...5, id: \.self) { value in Text("\(value) 秒").tag(value) }
                     }.pickerStyle(.inline).labelsHidden()
                 }
+                } else {
+                    Seam()
+                    Text(studio.requestedRate + " · " + studio.plan.pauseSummary).padding(10).foregroundStyle(accent)
+                }
             }.background(vertical([0x30353b,0x22262c])).bezel().disabled(studio.busy)
             VStack(alignment: .leading,spacing: 6) {
+                if pro, let previous = studio.lastSpeed, studio.speed != previous {
+                    Button("使用上次成功写速 " + CDRate.label(previous)) { studio.speed = previous }.buttonStyle(.link)
+                }
+                if studio.plan.blocks > studio.plan.capacity && studio.plan.capacity > 0 || studio.songs.count > 99 {
+                    Button(ui("智能分盘…","Split discs…","分割…")) { showSplit = true }.buttonStyle(.link)
+                }
                 if !studio.simulated && studio.rateOptions.isEmpty && studio.drive?.problem == nil {
-                    Text("未获得可选写速，仅支持自动")
+                    Text(ui("未获得可选写速，仅支持自动","No speeds reported. Using automatic speed.","速度情報なし。自動設定のみ。"))
                 }
                 if let estimate = studio.estimatedTime {
                     Label("理论写入 \(estimate) · 不含准备和封盘", systemImage: "clock").monospacedDigit()
@@ -349,7 +389,7 @@ struct Workspace: View {
                     Label(guide.warningText, systemImage:"exclamationmark.triangle.fill")
                         .foregroundStyle(warning).fixedSize(horizontal:false, vertical:true)
                 } else {
-                    Label(studio.simulated ? "模拟倍速仅供演示，不会写入光盘" : "仅限空白 CD-R，写完自动封盘", systemImage: studio.simulated ? "info.circle" : "opticaldisc")
+                    Label(studio.simulated ? ui("模拟倍速仅供演示，不会写入光盘","Demo speed only. No disc will be written.","デモのため、書き込みません。") : ui("仅限空白 CD-R，写完自动封盘","Blank CD-R only. Finalizes automatically.","空の CD-R 専用。自動でファイナライズします。"), systemImage: studio.simulated ? "info.circle" : "opticaldisc")
                 }
             }.font(.callout).foregroundStyle(Color(rgb:0xd0d6de)).stamped()
                 .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,6)
@@ -373,9 +413,9 @@ struct Workspace: View {
 
     var rateInfo: some View {
         VStack(alignment: .leading, spacing: 13) {
-            Text("读写参数").font(.headline)
-            LabeledContent("目标", value: studio.drive?.name ?? (studio.simulated ? "模拟刻录" : "已断开"))
-            LabeledContent("刻录速度", value: studio.requestedRate)
+            Text(ui("读写参数","Drive info","ドライブ情報")).font(.headline)
+            LabeledContent(ui("目标","Target","対象"), value: studio.drive?.name ?? (studio.simulated ? ui("模拟刻录","Simulate","シミュレーション") : "已断开"))
+            LabeledContent(ui("刻录速度","Speed","速度"), value: studio.requestedRate)
             if !studio.simulated {
                 LabeledContent("CD-Text", value: studio.drive?.cdText == true ? "支持写入" : "未报告支持")
                 LabeledContent("设备报告上限", value: studio.drive?.maximum.map(CDRate.label) ?? "未报告")
